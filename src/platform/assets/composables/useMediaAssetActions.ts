@@ -393,7 +393,15 @@ export function useMediaAssetActions() {
     const invalidatedModelTags = new Set<string>()
     let deletedAssetCount = 0
     async function deleteAsset(operation: AssetDeletion) {
-      await withSlot(deleteSlots, () => assetService.deleteAsset(operation.id))
+      // OSS fork: really delete generated outputs — our core's
+      // ?delete_content=true also removes the on-disk file (upstream only
+      // drops the DB record and leaves the file behind).
+      const isLocalOutput = !isCloud && operation.tags?.includes('output')
+      await withSlot(deleteSlots, () =>
+        isLocalOutput
+          ? assetService.deleteAsset(operation.id, { deleteContent: true })
+          : assetService.deleteAsset(operation.id)
+      )
       deletedAssetCount++
       for (const variant of operation.variants) deletedVariants.add(variant)
       for (const tag of operation.tags ?? []) {
