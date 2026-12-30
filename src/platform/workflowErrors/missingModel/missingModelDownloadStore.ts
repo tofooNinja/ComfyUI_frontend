@@ -10,8 +10,14 @@ import {
   hostReportsModelDownloadProgress
 } from '@/platform/workflowErrors/missingModel/missingModelDownload'
 import type { ModelWithUrl } from '@/platform/workflowErrors/missingModel/missingModelDownload'
+import {
+  listServerModelDownloads,
+  onServerDownloadProgress,
+  serverDownloadsModels
+} from '@/platform/workflowErrors/missingModel/serverModelDownload'
 import { useMissingModelStore } from '@/platform/workflowErrors/missingModel/missingModelStore'
 import type { MissingModelCandidate } from '@/platform/workflowErrors/missingModel/types'
+import { api } from '@/scripts/api'
 
 export type MissingModelDownloadState =
   | { status: 'idle' }
@@ -181,6 +187,19 @@ function nextHostDownload(
   }
 }
 
+/** The Desktop 2 bridge, or our server when it downloads models itself. */
+function progressHost(): Pick<
+  NonNullable<typeof window.__comfyDesktop2>,
+  'onDownloadProgress' | 'listModelDownloads'
+> | undefined {
+  if (window.__comfyDesktop2 || !serverDownloadsModels())
+    return window.__comfyDesktop2
+  return {
+    onDownloadProgress: onServerDownloadProgress,
+    listModelDownloads: listServerModelDownloads
+  }
+}
+
 type DownloadControl = 'pauseDownload' | 'resumeDownload' | 'cancelDownload'
 
 /** Desktop 2 model downloads, mirrored by destination wherever they started. */
@@ -314,7 +333,7 @@ export const useMissingModelDownloadStore = defineStore(
     }
 
     function seedFromHost(subscription: number) {
-      const bridge = window.__comfyDesktop2
+      const bridge = progressHost()
       if (typeof bridge?.listModelDownloads !== 'function') return
       const list = bridge.listModelDownloads.bind(bridge)
       const reportSeedFailure = (error: unknown) =>
@@ -338,10 +357,24 @@ export const useMissingModelDownloadStore = defineStore(
       void Promise.resolve().then(list).then(seed).catch(reportSeedFailure)
     }
 
+    /** The server announces its features over the websocket, after the graph view mounts. */
+    function trackServerWhenReady(): () => void {
+      let stop: (() => void) | undefined
+      const onFeatures = () => {
+        if (stop || !hostReportsModelDownloadProgress()) return
+        stop = startTracking()
+      }
+      api.addEventListener('feature_flags', onFeatures)
+      return () => {
+        api.removeEventListener('feature_flags', onFeatures)
+        stop?.()
+      }
+    }
+
     function startTracking(): () => void {
-      if (!hostReportsModelDownloadProgress()) return () => undefined
+      if (!hostReportsModelDownloadProgress()) return trackServerWhenReady()
       const subscription = ++trackingGeneration
-      const stop = window.__comfyDesktop2?.onDownloadProgress?.((progress) => {
+      const stop = progressHost()?.onDownloadProgress?.((progress) => {
         if (subscription === trackingGeneration) applyHostProgress(progress)
       })
       if (typeof stop !== 'function') {

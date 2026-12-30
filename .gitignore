@@ -136,3 +136,8 @@ browser_tests/fixtures/data/agent/conversations/recordings/
 __pycache__/
 
 /dev-share-snapshots/
+
+# wheel-build artifacts (fork: built locally, never committed)
+comfyui_frontend_package/build/
+comfyui_frontend_package/comfyui_frontend_package/static/
+comfyui_frontend_package/dist/

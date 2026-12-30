@@ -5,6 +5,10 @@ import {
   WHITE_LISTED_URLS,
   isModelUrlAllowlisted
 } from '@/platform/workflowErrors/missingModel/modelUrlAllowlist'
+import {
+  downloadModelOnServer,
+  serverDownloadsModels
+} from '@/platform/workflowErrors/missingModel/serverModelDownload'
 import { useElectronDownloadStore } from '@/stores/electronDownloadStore'
 import { useSidebarTabStore } from '@/stores/workspace/sidebarTabStore'
 
@@ -35,7 +39,7 @@ export type ModelDownloadDispatchOutcome =
   | { status: 'browser-requested' }
   | {
       status: 'host-requested'
-      host: 'desktop2' | 'electron'
+      host: 'desktop2' | 'electron' | 'server'
       hostResult: Promise<boolean>
     }
   | {
@@ -115,13 +119,15 @@ type Desktop2Download = NonNullable<
 function modelDownloadRoute():
   | { host: 'desktop2'; download: Desktop2Download }
   | { host: 'electron' }
+  | { host: 'server' }
   | { host: 'browser' } {
   const bridge = window.__comfyDesktop2
   const isRemote = bridge?.isRemote?.() ?? window.__comfyDesktop2Remote ?? false
   if (bridge?.downloadModel && !isRemote) {
     return { host: 'desktop2', download: bridge.downloadModel.bind(bridge) }
   }
-  return { host: isDesktop ? 'electron' : 'browser' }
+  if (isDesktop) return { host: 'electron' }
+  return { host: serverDownloadsModels() ? 'server' : 'browser' }
 }
 
 /**
@@ -133,8 +139,9 @@ export function modelDownloadNeedsFolderPaths(): boolean {
   return modelDownloadRoute().host === 'electron'
 }
 
-/** Whether downloads go to the Desktop 2 host, which reports their progress. */
+/** Whether downloads go to a host that reports their progress. */
 export function hostReportsModelDownloadProgress(): boolean {
+  if (modelDownloadRoute().host === 'server') return true
   return (
     modelDownloadRoute().host === 'desktop2' &&
     !!window.__comfyDesktop2?.onDownloadProgress
@@ -162,6 +169,14 @@ export function dispatchModelDownload(
       }
     } catch (error) {
       return { status: 'dispatch-failed', host: 'desktop2', error }
+    }
+  }
+
+  if (route.host === 'server') {
+    return {
+      status: 'host-requested',
+      host: 'server',
+      hostResult: downloadModelOnServer(model.url, model.name, model.directory)
     }
   }
 
